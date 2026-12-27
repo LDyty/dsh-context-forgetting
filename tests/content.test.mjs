@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CONTENT_MAX_CHARS, CONTENT_PATH, contentRoute, nodeTextOf, registerContentRoute } from '../lib/content.js'
+import { CONTENT_MAX_CHARS, CONTENT_PATH, contentRoute, nodeTextOf, readStoredSessionEvents, registerContentRoute } from '../lib/content.js'
 import { FakeSession } from './helpers.mjs'
 
 /**
@@ -97,6 +97,90 @@ test('the content route answers one message by session id and seq', async () => 
 
   const tool = await call(route, `session=${session.id}&seq=5`)
   assert.deepEqual(tool.body, { ok: true, role: 'tool', text: 'file contents here', truncated: false })
+})
+
+test('the content route serves a non-live session from its stored log', async () => {
+  const session = conversation()
+  let reads = 0
+  const route = contentRoute({
+    sessionById: () => undefined,
+    readSessionEvents: async (id) => {
+      reads += 1
+      return id === session.id ? session.snapshotEvents() : undefined
+    },
+  })
+
+  const user = await call(route, `session=${session.id}&seq=3`)
+  assert.equal(user.status, 200)
+  assert.deepEqual(user.body, { ok: true, role: 'user', text: 'read the file please', truncated: false })
+  assert.equal(reads, 1)
+
+  const missing = await call(route, 'session=missing&seq=3')
+  assert.equal(missing.status, 404)
+  assert.deepEqual(missing.body, { ok: false, error: 'session-not-found' })
+  assert.equal(reads, 2)
+
+  const eventMissing = await call(route, `session=${session.id}&seq=999`)
+  assert.equal(eventMissing.status, 404)
+  assert.deepEqual(eventMissing.body, { ok: false, error: 'event-not-found' })
+})
+
+test('a live session is served without reading stored events', async () => {
+  const session = conversation()
+  let reads = 0
+  const route = contentRoute({
+    sessionById: id => id === session.id ? session : undefined,
+    readSessionEvents: async () => {
+      reads += 1
+      return undefined
+    },
+  })
+
+  const user = await call(route, `session=${session.id}&seq=3`)
+  assert.equal(user.status, 200)
+  assert.deepEqual(user.body, { ok: true, role: 'user', text: 'read the file please', truncated: false })
+  assert.equal(reads, 0)
+})
+
+test('an unreadable stored session returns 500 instead of a false not-found', async () => {
+  const route = contentRoute({
+    sessionById: () => undefined,
+    readSessionEvents: async () => { throw new Error('stored log corrupt') },
+  })
+  const response = await call(route, 'session=corrupt&seq=3')
+  assert.equal(response.status, 500)
+  assert.deepEqual(response.body, { ok: false, error: 'session-read-failed' })
+})
+
+test('readStoredSessionEvents opens read-only data and maps only a missing session to undefined', async () => {
+  const session = conversation()
+  const opened = []
+  const ctx = {
+    get: name => name === 'sessionData' ? {
+      open: async (id, options) => {
+        opened.push([id, options.mode])
+        if (id !== session.id) {
+          const missing = new Error('not found')
+          missing.name = 'SessionPersistenceNotFoundError'
+          throw missing
+        }
+        return { readEvents: async () => session.snapshotEvents() }
+      },
+    } : undefined,
+  }
+
+  const events = await readStoredSessionEvents(ctx, session.id)
+  assert.equal(events.length, session.snapshotEvents().length)
+  assert.deepEqual(opened, [[session.id, 'read']])
+  assert.equal(await readStoredSessionEvents(ctx, 'missing'), undefined)
+
+  const brokenCtx = {
+    get: name => name === 'sessionData' ? {
+      open: async () => { throw new Error('disk unavailable') },
+    } : undefined,
+  }
+  await assert.rejects(() => readStoredSessionEvents(brokenCtx, 'broken'), /disk unavailable/)
+  assert.equal(await readStoredSessionEvents({ get: () => undefined }, 'missing'), undefined)
 })
 
 test('the content route rejects malformed requests and unknown targets', async () => {

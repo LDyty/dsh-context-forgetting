@@ -24,6 +24,8 @@ import type {
   HostFetchRouteLike,
   MessageLike,
   PluginContextLike,
+  SessionDataLike,
+  SessionEventLike,
   SessionLike,
 } from './types.js'
 
@@ -50,6 +52,14 @@ export interface ContentRouteDeps {
    * 中文：插件能读到标题时用于诊断的会话名称。
    */
   readonly label?: (session: SessionLike) => string
+  /**
+   * Read the durable event log of a session that is not live, such as a
+   * completed subagent or another unloaded session. Returns `undefined` when no
+   * stored session exists; an unreadable stored log throws.
+   * 中文：读取已非 live 的会话事件日志（例如已结束的子代理或其他未加载会话）。
+   * 没有持久会话时返回 `undefined`；日志无法读取时抛出异常。
+   */
+  readonly readSessionEvents?: (sessionId: string) => Promise<readonly SessionEventLike[] | undefined>
   /** Debug logger; the plugin passes its own when `config.debug` is on. */
   readonly log?: (line: string) => void
 }
@@ -141,15 +151,53 @@ export function contentRoute(deps: ContentRouteDeps): HostFetchRouteLike {
         return fail(400, 'bad-request')
       }
       const session = deps.sessionById(sessionId)
-      if (session === undefined) return fail(404, 'session-not-found')
-      const detail = `${deps.label?.(session) ?? '未命名会话'}，seq=${seq}`
-      const event = session.snapshotEvents()[seq]
-      if (event === undefined || event.seq !== seq) return fail(404, 'event-not-found', detail)
+      let events: readonly SessionEventLike[] | undefined
+      let label = '未命名会话'
+      if (session !== undefined) {
+        events = session.snapshotEvents()
+        label = deps.label?.(session) ?? label
+      } else if (deps.readSessionEvents !== undefined) {
+        try {
+          events = await deps.readSessionEvents(sessionId)
+        } catch (error) {
+          return fail(500, 'session-read-failed', error instanceof Error ? error.message : String(error))
+        }
+      }
+      if (events === undefined) return fail(404, 'session-not-found')
+      const detail = `${label}，seq=${seq}`
+      const event = events.find(candidate => candidate.seq === seq)
+      if (event === undefined) return fail(404, 'event-not-found', detail)
       const observed = observedMessageOf(event)
       if (observed === null) return fail(404, 'not-a-message', detail)
       const rendered = nodeTextOf(observed.message)
       return jsonResponse({ ok: true, role: observed.message.role, ...rendered }, 200)
     },
+  }
+}
+
+/**
+ * Read one non-live session's durable event log through the host's
+ * `sessionData` service. A missing stored session returns `undefined`; other
+ * open or read failures propagate so the route can report an unreadable log.
+ * 中文：通过宿主 `sessionData` 服务读取一个非 live 会话的持久事件日志。
+ * 持久会话不存在时返回 `undefined`；其他打开或读取失败会抛出，让路由报告日志不可读。
+ *
+ * @param ctx - plugin context carrying the optional `sessionData` service.
+ * @param sessionId - durable Session identity from the content request.
+ * @returns stored events, or `undefined` when no durable session exists.
+ */
+export async function readStoredSessionEvents(
+  ctx: Pick<PluginContextLike, 'get'>,
+  sessionId: string,
+): Promise<readonly SessionEventLike[] | undefined> {
+  const data = ctx.get('sessionData') as SessionDataLike | undefined
+  if (data === undefined || typeof data.open !== 'function') return undefined
+  try {
+    const stored = await data.open(sessionId, { mode: 'read' })
+    return await stored.readEvents()
+  } catch (error) {
+    if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError') return undefined
+    throw error
   }
 }
 

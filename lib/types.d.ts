@@ -91,6 +91,22 @@ export interface SessionsLike {
     get(id: string): SessionLike | undefined;
 }
 /**
+ * The subset of a read-only stored Session data object this plugin needs.
+ * 中文：本插件需要的只读存储会话数据子集。
+ */
+export interface StoredSessionDataLike {
+    readEvents(): Promise<readonly SessionEventLike[]>;
+}
+/**
+ * The subset of the host `sessionData` service this plugin reads.
+ * 中文：本插件读取的宿主 `sessionData` 服务子集。
+ */
+export interface SessionDataLike {
+    open(id: string, options: {
+        readonly mode: 'read';
+    }): Promise<StoredSessionDataLike>;
+}
+/**
  * The subset of the host `sessionTitle` service this plugin reads.
  * 中文：本插件读取的宿主 `sessionTitle` 服务子集。
  */

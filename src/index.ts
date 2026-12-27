@@ -38,7 +38,7 @@ import { StateCache } from './state.js'
 import type { DecayState } from './state.js'
 import { registerTools } from './tools.js'
 import type { PressureReading } from './tools.js'
-import { registerContentRoute } from './content.js'
+import { readStoredSessionEvents, registerContentRoute } from './content.js'
 import type { AgentLike, MessageLike, PluginContextLike, SessionLike, SessionsLike, SessionTitleLike, SystemPromptLike, TokenMeterLike } from './types.js'
 import { windowForSession } from './window.js'
 import type { WindowPlan } from './window.js'
@@ -110,7 +110,12 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
     return session === undefined ? '未命名会话' : labelOf(session)
   }
 
-  registerContentRoute(ctx, { sessionById, label: labelOf, log })
+  registerContentRoute(ctx, {
+    sessionById,
+    label: labelOf,
+    readSessionEvents: sessionId => readStoredSessionEvents(ctx, sessionId),
+    log,
+  })
 
   /**
    * Resolve total capacity, output reservation, and the effective denominator for one session.

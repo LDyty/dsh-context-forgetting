@@ -160,7 +160,7 @@ bundle patch 保留官方后端但设置 `auto: false`，并保留 `/compact` �
   精炼记忆块行显示 `⟦S#<left>⟧`、右边界（可见时为 `F#`/`S#`，内部句柄显示为 `⟦#<right>⟧`，空时显示 `end`），内容弹层标题沿用节点显示的锚点类型；
   最近请求和可选的锚点开销。
 
-锚点行右侧有一个「查看」按钮。`src/content.ts` 在宿主 connection 的精确 Fetch 通道上注册 `GET /api/context-forgetting.node`（参数 `session`、`seq`），按持久 session id 与事件 seq 返回该消息的模型可见文本；认证由该通道负责，只有 owner Peer 能到达。正文不进入投影、checkpoint 或审计，单次响应上限 `CONTENT_MAX_CHARS`（40 000 字符），超出时截断并标记。connection 是可选依赖：注册放在 `ctx.inject(['connection'])` 里，服务就绪后激活；无头组合永不激活，不注册该路由（`debug` 开启时会打一行「内容路由已挂载」或跳过原因）。
+锚点行右侧有一个「查看」按钮。`src/content.ts` 在宿主 connection 的精确 Fetch 通道上注册 `GET /api/context-forgetting.node`（参数 `session`、`seq`），按持久 session id 与事件 seq 返回该消息的模型可见文本；认证由该通道负责，只有 owner Peer 能到达。会话 live 时直接读取内存事件；会话已非 live（例如已结束的子代理或已卸载的会话）时，通过宿主 `sessionData` 服务以只读方式打开持久日志并读取事件。持久会话不存在返回 404 `session-not-found`，日志无法读取返回 500 `session-read-failed`。正文不进入投影、checkpoint 或审计，单次响应上限 `CONTENT_MAX_CHARS`（40 000 字符），超出时截断并标记。connection 是可选依赖：注册放在 `ctx.inject(['connection'])` 里，服务就绪后激活；无头组合永不激活，不注册该路由（`debug` 开启时会打一行「内容路由已挂载」或跳过原因）。
 
 启用 `audit` 时，每个已装饰请求写一行 JSONL 到 `$DSH_HOME/context-forgetting/audit.jsonl`；遗忘的结果体现在后续请求的 `blocks` 与锚点计数里。审计是可选的，不属于模型可见上下文；`first`/`last` 和块配对记录的是锚点句柄，不是正文。文件到 8 MB 时轮转一次，把满的一代改名为 `audit.jsonl.1`。
 

@@ -16,7 +16,7 @@
  * seq 向这个路由要那一条消息。
  * 路由挂在宿主 connection 的精确 Fetch 通道上，认证由通道负责：只有 owner Peer 能到达。
  */
-import type { HostFetchRouteLike, MessageLike, PluginContextLike, SessionLike } from './types.js';
+import type { HostFetchRouteLike, MessageLike, PluginContextLike, SessionEventLike, SessionLike } from './types.js';
 /**
  * Exact path of the content route, below the shared `/api` channel.
  * 中文：内容路由在共享 `/api` 通道下的精确路径。
@@ -38,6 +38,14 @@ export interface ContentRouteDeps {
      * 中文：插件能读到标题时用于诊断的会话名称。
      */
     readonly label?: (session: SessionLike) => string;
+    /**
+     * Read the durable event log of a session that is not live, such as a
+     * completed subagent or another unloaded session. Returns `undefined` when no
+     * stored session exists; an unreadable stored log throws.
+     * 中文：读取已非 live 的会话事件日志（例如已结束的子代理或其他未加载会话）。
+     * 没有持久会话时返回 `undefined`；日志无法读取时抛出异常。
+     */
+    readonly readSessionEvents?: (sessionId: string) => Promise<readonly SessionEventLike[] | undefined>;
     /** Debug logger; the plugin passes its own when `config.debug` is on. */
     readonly log?: (line: string) => void;
 }
@@ -67,6 +75,18 @@ export declare function nodeTextOf(message: MessageLike, maxChars?: number): {
  * @returns the route for `connection.fetch.register`.
  */
 export declare function contentRoute(deps: ContentRouteDeps): HostFetchRouteLike;
+/**
+ * Read one non-live session's durable event log through the host's
+ * `sessionData` service. A missing stored session returns `undefined`; other
+ * open or read failures propagate so the route can report an unreadable log.
+ * 中文：通过宿主 `sessionData` 服务读取一个非 live 会话的持久事件日志。
+ * 持久会话不存在时返回 `undefined`；其他打开或读取失败会抛出，让路由报告日志不可读。
+ *
+ * @param ctx - plugin context carrying the optional `sessionData` service.
+ * @param sessionId - durable Session identity from the content request.
+ * @returns stored events, or `undefined` when no durable session exists.
+ */
+export declare function readStoredSessionEvents(ctx: Pick<PluginContextLike, 'get'>, sessionId: string): Promise<readonly SessionEventLike[] | undefined>;
 /**
  * Register the content route on the host's authenticated `/api` channel.
  *
