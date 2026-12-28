@@ -34,6 +34,7 @@ import { createContextDecayProjection } from './projection.js'
 import type { PanelPressure, PanelReminder, PanelRuntime, SessionProjectionsLike } from './projection.js'
 import { anchorDecorations, decorationOverheadTokens } from './render.js'
 import { DecorationRegistry } from './service.js'
+import { CONTEXT_SOURCE_KIND } from './source.js'
 import { StateCache } from './state.js'
 import type { DecayState } from './state.js'
 import { registerTools } from './tools.js'
@@ -47,7 +48,7 @@ export const name = 'context-forgetting'
 export const inject = ['tools', 'systemPrompt']
 
 /**
- * Mount one context-decay instance.
+ * Mount one context-forgetting instance.
    * 中文：挂载一个 context-forgetting 实例。
  */
 export function apply(ctx: PluginContextLike, config: unknown): void {
@@ -161,7 +162,7 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
       }),
     }],
     source: {
-      kind: 'context-decay',
+      kind: CONTEXT_SOURCE_KIND,
       plugin: 'context-forgetting',
       form: 'notice',
       reason,

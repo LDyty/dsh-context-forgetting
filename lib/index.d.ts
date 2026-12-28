@@ -24,7 +24,7 @@ import type { PluginContextLike } from './types.js';
 export declare const name = "context-forgetting";
 export declare const inject: string[];
 /**
- * Mount one context-decay instance.
+ * Mount one context-forgetting instance.
    * 中文：挂载一个 context-forgetting 实例。
  */
 export declare function apply(ctx: PluginContextLike, config: unknown): void;

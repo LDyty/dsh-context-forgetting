@@ -26,6 +26,7 @@ import {
   LEGACY_SUMMARY_ANCHOR_MARKER,
 } from './anchor.js'
 import type { AnchorKind } from './anchor.js'
+import { isContextSourceKind } from './source.js'
 import type { ContentBlock, MessageLike, SessionEventLike, SessionLike } from './types.js'
 
 /**
@@ -52,15 +53,16 @@ export function observedMessageOf(event: SessionEventLike): ObservedMessage | nu
 
 /**
  * Whether a replacement message is a memory block rather than ordinary history.
- * `forget` writes `context-decay`/`summary`; the host's manual `/compact` writes
- * `compact-checkpoint`. Treating both as blocks keeps one S# stack and one
- * anchor replay for the two compaction paths.
- * 中文：替换消息是否是精炼记忆块而不是普通历史。`forget` 写 `context-decay`/`summary`，
- * 宿主手动 `/compact` 写 `compact-checkpoint`。两者都按记忆块处理，让两条压缩路径共用
- * 同一套 S# 栈和锚点 replay。
+ * `forget` writes `context-forgetting`/`summary`; legacy `context-decay` records
+ * remain readable. The host's manual `/compact` writes `compact-checkpoint`.
+ * Treating all as blocks keeps one S# stack and one anchor replay for the two
+ * compaction paths.
+ * 中文：替换消息是否是精炼记忆块而不是普通历史。`forget` 写 `context-forgetting`/`summary`，
+ * 旧 `context-decay` 记录仍可读取；宿主手动 `/compact` 写 `compact-checkpoint`。三者都按记忆块处理，
+ * 让两条压缩路径共用同一套 S# 栈和锚点 replay。
  */
 function isMemoryBlockSource(source: Readonly<Record<string, unknown>>): boolean {
-  return (source['kind'] === 'context-decay' && source['form'] === 'summary')
+  return (isContextSourceKind(source['kind']) && source['form'] === 'summary')
     || source['kind'] === 'compact-checkpoint'
 }
 
@@ -139,7 +141,7 @@ export interface NodeRecord {
 
 /**
  * Whether this node may start a compression span: user and assistant messages
- * and context-decay summary blocks do; tool results do not.
+ * and memory summary blocks do; tool results do not.
  * 中文：这个节点能否作压缩起点：user/assistant 消息和摘要块可以，tool 结果不可以。
  */
 export function isSelectableNode(node: NodeRecord): boolean {
@@ -411,7 +413,7 @@ export function foldEvent(state: DecayState, event: SessionEventLike): void {
   const observed = observedMessageOf(event)
   if (observed !== null) {
     const source = observed.source
-    if (source['kind'] === 'context-decay' && source['form'] === 'notice') {
+    if (isContextSourceKind(source['kind']) && source['form'] === 'notice') {
       state.lastReminderTurn = state.openTurn
       state.lastReminderTokens = typeof source['atTokens'] === 'number' ? source['atTokens'] : 0
       state.lastReminderRatio = typeof source['ratio'] === 'number' ? source['ratio'] : 0

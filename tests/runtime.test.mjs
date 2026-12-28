@@ -106,8 +106,9 @@ test('the reminder names the previous turn final message as the inclusive end, n
     source: { kind: 'user' },
   }
   const reminder = await preStep(listeners, session, [claimed])
-  const notice = reminder.messages.find(message => message.source?.kind === 'context-decay')
+  const notice = reminder.messages.find(message => message.source?.kind === 'context-forgetting')
   assert.ok(notice !== undefined)
+  assert.equal(notice.source.kind, 'context-forgetting')
   assert.equal(notice.source.plugin, 'context-forgetting')
   const text = notice.content[0].text
   const before = foldSession(session)

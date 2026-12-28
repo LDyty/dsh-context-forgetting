@@ -53,7 +53,7 @@ export interface ToolDeps {
     readonly log: (line: string) => void;
 }
 /**
- * Register the context-decay tool on the global tool registry.
- * 中文：把 context-decay 的工具注册到全局 tool registry。
+ * Register the context-forgetting tool on the global tool registry.
+ * 中文：把 context-forgetting 的工具注册到全局 tool registry。
  */
 export declare function registerTools(ctx: PluginContextLike, deps: ToolDeps): void;

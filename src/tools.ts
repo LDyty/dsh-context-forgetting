@@ -38,6 +38,7 @@ import { estimateMiss } from './pricing.js'
 import type { MissEstimate } from './pricing.js'
 import { parseAnchorArgument, stripAnchors } from './anchor.js'
 import { stripLeadingSummaryMarker } from './render.js'
+import { CONTEXT_SOURCE_KIND } from './source.js'
 import { memoryMergeHint, memoryStartHint } from './prompt.js'
 import type { ResolvedConfig } from './config.js'
 import type { ReservationSource, WindowSource } from './window.js'
@@ -113,8 +114,8 @@ const OUTPUT_SCHEMA: JsonSchema = {
 }
 
 /**
- * Register the context-decay tool on the global tool registry.
- * 中文：把 context-decay 的工具注册到全局 tool registry。
+ * Register the context-forgetting tool on the global tool registry.
+ * 中文：把 context-forgetting 的工具注册到全局 tool registry。
  */
 export function registerTools(ctx: PluginContextLike, deps: ToolDeps): void {
   const tools = ctx.get('tools') as ToolRegistryLike | undefined
@@ -501,7 +502,7 @@ function applyForget(
     shadowedRange: { start: first.seq, end: last.seq },
     shadowedSeqs,
     shadowedTokenCount: span.shadowedTokens,
-    provider: context?.provider ?? 'context-decay',
+    provider: context?.provider ?? CONTEXT_SOURCE_KIND,
     model: context?.model ?? 'model-authored',
     rawOutput: [{ type: 'text', text: JSON.stringify(ledger) }],
   })
@@ -510,7 +511,7 @@ function applyForget(
     role: 'user',
     content: [{ type: 'text', text: storedMemory }],
     source: {
-      kind: 'context-decay',
+      kind: CONTEXT_SOURCE_KIND,
       plugin: 'context-forgetting',
       form: 'summary',
       ...request.topic === null ? {} : { topic: request.topic },

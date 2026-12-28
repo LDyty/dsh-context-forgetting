@@ -87,7 +87,7 @@ export interface NodeRecord {
 }
 /**
  * Whether this node may start a compression span: user and assistant messages
- * and context-decay summary blocks do; tool results do not.
+ * and memory summary blocks do; tool results do not.
  * 中文：这个节点能否作压缩起点：user/assistant 消息和摘要块可以，tool 结果不可以。
  */
 export declare function isSelectableNode(node: NodeRecord): boolean;

@@ -19,6 +19,7 @@
 
 import { observedMessageOf } from './state.js'
 import { stripLeadingSummaryMarker } from './render.js'
+import { isContextSourceKind } from './source.js'
 import type {
   HostConnectionLike,
   HostFetchRouteLike,
@@ -82,7 +83,7 @@ export function nodeTextOf(
   message: MessageLike,
   maxChars: number = CONTENT_MAX_CHARS,
 ): { readonly text: string; readonly truncated: boolean } {
-  const summary = message.source?.['kind'] === 'context-decay' && message.source?.['form'] === 'summary'
+  const summary = isContextSourceKind(message.source?.['kind']) && message.source?.['form'] === 'summary'
   const textBlocks: string[] = []
   const reasoningBlocks: string[] = []
   const calls: string[] = []

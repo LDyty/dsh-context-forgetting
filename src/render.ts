@@ -30,6 +30,7 @@
 import type { ContentBlock, MessageLike } from './types.js'
 import { estimateTextTokens, turnFirstAnchorSeqs, turnLastAnchorSeqs, visibleAnchorKindOf } from './state.js'
 import type { DecayState } from './state.js'
+import { isContextSourceKind } from './source.js'
 import { formatAnchor, stripLeadingAnchors, LEGACY_SUMMARY_ANCHOR_MARKER } from './anchor.js'
 
 /**
@@ -105,12 +106,12 @@ export function stripLeadingSummaryMarker(text: string): string {
 }
 
 /**
- * Whether this is a context-decay summary message whose legacy marker must be
- * hidden from rendered content.
- * 中文：这是否是带旧摘要标记、需要在渲染内容中隐藏该标记的 context-decay 摘要消息。
+ * Whether this is a context-forgetting summary message whose legacy marker must
+ * be hidden from rendered content.
+ * 中文：这是否是带旧摘要标记、需要在渲染内容中隐藏该标记的精炼记忆消息。
  */
 function isSummaryMessage(message: MessageLike): boolean {
-  return message.source?.['kind'] === 'context-decay' && message.source?.['form'] === 'summary'
+  return isContextSourceKind(message.source?.['kind']) && message.source?.['form'] === 'summary'
 }
 
 /**

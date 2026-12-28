@@ -59,6 +59,18 @@ test('a summary replacement creates a block with the next visible anchor as its 
   assert.equal(block.summaryChars, 'Summarized early context that no longer matters.'.length)
 })
 
+test('legacy context-decay summaries still replay as memory blocks', () => {
+  const session = longConversation(2)
+  const nodes = visible(foldSession(session))
+  const message = compressRange(session, nodes[0].seq, nodes[1].seq, 'Legacy summary content that still replays.', {
+    source: { kind: 'context-decay', form: 'summary' },
+  })
+  assert.equal(message.source.kind, 'context-decay')
+  const state = foldSession(session)
+  const block = state.nodes.find(node => node.block)
+  assert.equal(block?.left, nodes[0].left)
+})
+
 test('re-compressing one block keeps its pair and increments the tier', () => {
   const session = longConversation(2)
   let state = foldSession(session)

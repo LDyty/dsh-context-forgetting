@@ -84,7 +84,7 @@ user/message（精炼记忆，通过 replace）
 compaction/end
 ```
 
-精炼记忆正文不再写入 `【摘要锚点】`；重新合并时模型复制到 `distilled-memory` 开头的旧标记会先剥离。旧记忆正文遗留的标记仅在渲染时剥离，不修改持久内容。事件名与 `source` 的持久化字段为兼容保留旧值（见第 8 节）。
+精炼记忆正文不再写入 `【摘要锚点】`；重新合并时模型复制到 `distilled-memory` 开头的旧标记会先剥离。旧记忆正文遗留的标记仅在渲染时剥离，不修改持久内容。事件名与旧 `source` 的持久化字段为兼容保留旧值（见第 8 节）；新写入的 `source.kind` 使用当前插件名。
 
 Replay 把被替换的区间变成块。从最后一个精炼记忆之后遗忘会新增一个独立的精炼记忆块；从任一已有记忆块锚点遗忘会替换该块及其后的记忆，tier 取被遮蔽块最高 tier + 1。记忆写作遵循 GUIDANCE 的精炼记忆契约；新块保留被遗忘区间的第一个左锚点和内部右边界，内部锚点回到回收池。每个记忆块还记录持久层级的 `summaryChars`、`summaryTokens`。
 
@@ -168,9 +168,9 @@ bundle patch 保留官方后端但设置 `auto: false`，并保留 `/compact` �
 
 ## 8. 持久化兼容标识
 
-为了旧会话可重放、旧消息正文不被改写并保护前缀缓存，以下值在改名后仍保留原有字面量：
+为了旧会话可重放、旧消息正文不被改写并保护前缀缓存，旧记录继续可读，新消息只写当前标识：
 
-  `source.kind = "context-decay"`（notice 与 memory 消息），以及 `source.form = "summary"`；
+  新 notice 与 memory 消息写 `source.kind = "context-forgetting"`；旧 `source.kind = "context-decay"` 记录仍被识别、重放和显示。`source.form = "summary"` 不变；
   compaction 事件名 `compaction/summary` 和 ledger 的 `kind = "context-decay"` / `mode = "compress"`；
   `DEFAULT_ANCHOR_SEED = "dsh-context-decay/default-anchor-seed"`；
   旧标记 `【摘要锚点】` 和旧式 O#/R# 锚点解析；

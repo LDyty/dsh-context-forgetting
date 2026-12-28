@@ -188,12 +188,12 @@ export function tailSession() {
 }
 
 /**
- * Append one context-decay compression transaction over a surface range.
+ * Append one context-forgetting compression transaction over a surface range.
  * Mirrors what the compress tool writes.
- * 中文：在一个 surface 范围上追加一次 context-decay 压缩事务。复刻 compress 工具写入
+ * 中文：在一个 surface 范围上追加一次 context-forgetting 压缩事务。复刻 compress 工具写入
  * 的内容。
  */
-export function compressRange(session, startSeq, endSeq, summary, { tier = 1, source = { kind: 'context-decay', form: 'summary' } } = {}) {
+export function compressRange(session, startSeq, endSeq, summary, { tier = 1, source = { kind: 'context-forgetting', plugin: 'context-forgetting', form: 'summary' } } = {}) {
   const message = {
     id: nextId('sum'),
     role: 'user',
