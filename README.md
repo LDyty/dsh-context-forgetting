@@ -92,8 +92,10 @@ forget({from:"#a8c5", "distilled-memory":"……"})
 | `defaultContextWindowTokens` | `200000` | 路由没有窗口时的回退值。 |
 | `minMemoryChars` | `20` | 精炼记忆最小长度；所有遗忘调用适用。 |
 | `maxMemoryChars` | `10000` | 普通遗忘的精炼记忆最大长度；强制合并时改由 `N × 3000` 决定。 |
-| `maxMissTokens` | `null` | 可选一次性未命中 guard。 |
-| `maxPaybackRequests` | `null` | 可选回本请求数 guard。 |
+| `maxMissTokens` | `null` | 可选一次性未命中 guard（仍按未加权 token 数）。 |
+| `cacheMissPriceRatio` | `50` | 回本估算的缓存未命中输入价格倍率（缓存命中输入单价为 1）。 |
+| `outputPriceRatio` | `200` | 回本估算的输出价格倍率（缓存命中输入单价为 1）。 |
+| `maxPaybackRequests` | `null` | 可选回本请求数 guard（按价格倍率加权的成本回本）。 |
 | `audit` | `false` | 写请求/遗忘审计 JSONL 到 `$DSH_HOME/context-forgetting/audit.jsonl`。 |
 | `debug` | `false` | 关键事件日志（遗忘、提醒档位变化、错误），每行带会话名称；不打印逐请求信息。 |
 
@@ -106,6 +108,8 @@ forget({from:"#a8c5", "distilled-memory":"……"})
 宿主补丁增加 `modelMessageDecoration` 服务；插件注册装饰提供者，按 replay 状态给消息加前缀。agent-loop、token-meter 和请求 payload 使用同一份装饰。锚点来自 replay 的 surface 和确定性锚点池，不来自消息文本。
 
 本地 token 估算统一使用区分语言的文本启发式（ASCII 约 4 字符/token，其他文字约 1 字符/token）：消息、块、系统消息、精炼记忆、锚点与成本估算共用同一口径，不引入 tokenizer 或外部依赖。压力读数仍优先采用已有的可选 `tokenMeter` / provider usage 实测值，二者都不可用时才回退到本地估算。
+
+**回本估算**（`forget` 返回的「回本次数」）按价格倍率折算成本，计价单位是 1 个缓存命中输入 token：一次性成本 = `outputPriceRatio × 精炼记忆 token` + `cacheMissPriceRatio × (精炼记忆 + 保留 tail + 锚点) token`，之后每次请求节省 = `遗忘 token − 精炼记忆 token`，回本次数 = `ceil(一次性成本 / 每次节省)`。默认倍率 `50`/`200` 对应当前 `deepseek-flash` 的价目比例（`deepseek-v4-pro` 为 `30`/`90`，其他模型可按价目调整）。精炼记忆正文之外的工具调用 JSON、思考 token 尚未计入；`maxMissTokens` 仍按未加权的首次请求 miss token 数判断。
 
 遗忘写入 `compaction/start`、`compaction/summary`、替换用的 user 消息和 `compaction/end`；replay 重建记忆块、tier、锚点引用计数和回收池。遗忘只移除模型可见原文，不额外调用 summarizer。
 

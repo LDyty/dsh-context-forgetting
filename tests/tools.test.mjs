@@ -569,34 +569,65 @@ test('the miss guard rejects a high first-request miss before appending anything
   assert.equal(session.snapshotEvents().filter(event => event.type === 'compaction/summary').length, 0)
 })
 
-test('the payback guard rejects a fold that needs more requests than allowed', async () => {
+test('the payback guard counts cache-miss and summary-output prices', async () => {
   const session = longConversation(2)
   const anchors = anchorsOf(session)
   const harnessed = harness(session, { maxPaybackRequests: 1 })
   await assert.rejects(
     harnessed.call('forget', {
       from: anchors[0],
-      'distilled-memory': 'x'.repeat(4_000),
+      'distilled-memory': 'A short summary rejected only after pricing the generated output.',
     }),
-    /payback guard/,
+    /payback guard.*缓存未命中×50、输出×200/s,
   )
   assert.equal(session.snapshotEvents().filter(event => event.type === 'compaction/summary').length, 0)
 })
 
+test('the payback estimate weights cache misses and summary output by the configured ratios', async () => {
+  const session = longConversation(2)
+  const anchors = anchorsOf(session)
+  const harnessed = harness(session, { cacheMissPriceRatio: 7, outputPriceRatio: 23 })
+  const result = await harnessed.call('forget', {
+    from: anchors[0],
+    'distilled-memory': 'A short summary for the weighted payback test.',
+  })
+  const summary = result.估算.精炼记忆token数
+  const keptTail = result.估算.保留token数
+  const anchorTokens = result.估算.锚点token数
+  const shadowed = result.遗忘.遗忘token数
+  const miss = result.估算.首次请求miss
+  assert.equal(miss, summary + keptTail + anchorTokens)
+  assert.equal(
+    result.估算.回本次数,
+    Math.ceil((7 * miss + 23 * summary) / (shadowed - summary)),
+  )
+  assert.ok(result.估算.回本次数 > Math.ceil(miss / (shadowed - summary)))
+})
+
 test('configuration rejects unknown keys and invalid values', () => {
   assert.equal(resolveConfig({}).maxMemoryChars, 10_000)
+  assert.equal(resolveConfig({}).cacheMissPriceRatio, 50)
+  assert.equal(resolveConfig({}).outputPriceRatio, 200)
   assert.throws(() => resolveConfig({ nope: true }), /未知配置 key/)
   assert.throws(() => resolveConfig({ maxSummaryChars: 100 }), /未知配置 key/)
   assert.throws(() => resolveConfig({ minSummaryChars: 1 }), /未知配置 key/)
   assert.throws(() => resolveConfig({ maxSpansPerCall: 0 }), /未知配置 key/)
   assert.throws(() => resolveConfig({ maxMissTokens: 0 }), /maxMissTokens/)
   assert.throws(() => resolveConfig({ maxPaybackRequests: 'many' }), /maxPaybackRequests/)
+  assert.throws(() => resolveConfig({ cacheMissPriceRatio: 0 }), /cacheMissPriceRatio/)
+  assert.throws(() => resolveConfig({ cacheMissPriceRatio: -1 }), /cacheMissPriceRatio/)
+  assert.throws(() => resolveConfig({ cacheMissPriceRatio: Number.POSITIVE_INFINITY }), /cacheMissPriceRatio/)
+  assert.throws(() => resolveConfig({ outputPriceRatio: 0 }), /outputPriceRatio/)
+  assert.throws(() => resolveConfig({ outputPriceRatio: '200' }), /outputPriceRatio/)
   assert.throws(() => resolveConfig({ reservedOutputTokens: 0 }), /reservedOutputTokens/)
   assert.throws(() => resolveConfig({ growthTokens: 1 }), /未知配置 key/)
   const guards = resolveConfig({ maxMissTokens: null, maxPaybackRequests: 12, reservedOutputTokens: 1_000 })
   assert.equal(guards.maxMissTokens, null)
   assert.equal(guards.maxPaybackRequests, 12)
   assert.equal(guards.reservedOutputTokens, 1_000)
+  const ratios = resolveConfig({ cacheMissPriceRatio: 30, outputPriceRatio: 90 })
+  assert.equal(ratios.cacheMissPriceRatio, 30)
+  assert.equal(ratios.outputPriceRatio, 90)
 })
 
 test('the memory stack uses language-aware tokens and crosses the 15% threshold strictly', () => {

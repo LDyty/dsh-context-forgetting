@@ -45,6 +45,16 @@ export interface ResolvedConfig {
    */
   readonly maxMissTokens: number | null
   /**
+   * Cache-miss input price relative to one cache-hit input token.
+   * 中文：缓存未命中输入价格相对一个缓存命中输入 token 的倍率。
+   */
+  readonly cacheMissPriceRatio: number
+  /**
+   * Output price relative to one cache-hit input token.
+   * 中文：输出价格相对一个缓存命中输入 token 的倍率。
+   */
+  readonly outputPriceRatio: number
+  /**
    * Reject a fold whose estimated payback requests exceed this; null disables the guard.
    * 中文：估算回本请求数超过该值时拒绝折叠；null 关闭该保护。
    */
@@ -65,6 +75,8 @@ const DEFAULTS: ResolvedConfig = {
   minMemoryChars: 20,
   maxMemoryChars: 10_000,
   maxMissTokens: null,
+  cacheMissPriceRatio: 50,
+  outputPriceRatio: 200,
   maxPaybackRequests: null,
   audit: false,
   debug: false,
@@ -115,6 +127,14 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     }
     return value as number
   }
+  const priceRatio = (key: 'cacheMissPriceRatio' | 'outputPriceRatio'): number => {
+    const value = raw[key]
+    if (value === undefined) return DEFAULTS[key]
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new TypeError(`context-forgetting：${key} 必须是大于 0 的有限数`)
+    }
+    return value
+  }
   const config: ResolvedConfig = {
     enabled: boolean('enabled'),
     contextWindowTokens: contextWindow === null || contextWindow === undefined ? null : contextWindow as number,
@@ -123,6 +143,8 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     minMemoryChars: integer('minMemoryChars', 1),
     maxMemoryChars: integer('maxMemoryChars', 16),
     maxMissTokens: optionalLimit('maxMissTokens'),
+    cacheMissPriceRatio: priceRatio('cacheMissPriceRatio'),
+    outputPriceRatio: priceRatio('outputPriceRatio'),
     maxPaybackRequests: optionalLimit('maxPaybackRequests'),
     audit: boolean('audit'),
     debug: boolean('debug'),

@@ -71,7 +71,7 @@
 4. 精炼记忆栈规则：拒绝不在允许集合内的起点；通常允许集合是存活精炼记忆块的左锚点，加上最后一个精炼记忆后第一个可用 `F#` 锚点（没有精炼记忆时就是第一个 `F#` 锚点）；若记忆栈超过有效窗口的 15%，只允许最早可用 `S#` 锚点；
 5. 拒绝 tool 结果锚点作为 `from`（它落在 assistant tool call 组内部）。同一 tool call 的全部结果必须同段；插件不会自动扩边；
 6. 执行长度限制：普通模式用 `minMemoryChars` / `maxMemoryChars`；超过 15% 的强制合并用 `minMemoryChars` 与 `N × 3000` 字符（`N` 为本次遗忘前存活的精炼记忆块数）；
-7. 可选执行 miss/payback guard。
+7. 可选执行 miss/payback guard（回本按价格倍率折算，见 4.2）。
 
 遗忘范围是从 `from` 到当前回合开始前最后一条历史的连续区间；当前轮始终是 live tail。提醒的终点是包含式锚点：上一回合末条消息的 `F#`，或历史末尾精炼记忆块的 `S#`；两者都在实际被替换的区间内。若当前回合前最后一个 surface 节点无法携带可见锚点，提醒写「遗忘从from锚点（from…）开始的历史。」（没有可用起点时省略括号）；当前回合保护与实际截断点不变。单段模型不再提供“围绕中间内容分多段”的能力，起点也不能任意后移：必须位于精炼记忆栈允许的边界上。
 
@@ -95,6 +95,19 @@ F# 只在两种位置显示：每个回合的首条可选消息，以及已经�
 历史终点由 `historyEndAnchor` 计算：取 `compressibleEndIndex` 指向的节点（当前回合开始前的最后一个 surface 节点），若它有可见锚点则返回 `{anchor, kind}`；摘要块为 `S`，已结束回合末条消息或首条消息为 `F`。当前回合前只有旧精炼记忆块时，终点就是最后一个 `S#` 块，允许从任一更早的 `S#` 合并大段旧记忆。最后一个节点无法携带可见锚点时返回 null，不退回更早锚点：实际截断点仍由 `resolveSpan` 固定在当前回合开始前；高压力无终点时提醒在强制句后也追加「遗忘从from锚点（from…）开始的历史。」。
 
 实际写入的 replace 区间以当前回合前为边界；`resolveSpan` 的右边界仍是当前回合第一个可见锚点。终点锚点在区间内部时会随替换一起从 live 节点消失，并在 `recomputeReferences` 后进入 `free`；只有它恰好等于 `from` 时，才会成为新记忆块的左锚点而继续存活。当前回合首条消息的 F# 作为新块的右边界保留引用，但不会进入被遗忘区间。
+
+### 4.2 成本回本估算
+
+`src/pricing.ts` 的 `estimateMiss` 同时给出原始 token 口径的 `oneTimeMissTokens` 和成本口径的 `oneTimeCost`。计价单位是 1 个缓存命中输入 token 的单价：
+
+```text
+oneTimeMissTokens = summaryTokens + keptTailTokens + anchorTokens
+oneTimeCost = cacheMissPriceRatio × oneTimeMissTokens + outputPriceRatio × summaryTokens
+savedPerRequest = shadowedTokens − summaryTokens
+paybackRequests = ceil(oneTimeCost / savedPerRequest)   （savedPerRequest > 0）
+```
+
+`summaryTokens` 是模型本次为精炼记忆生成文本的输出 token 估算，同时也会作为下一请求的输入 token 出现；`oneTimeMissTokens` 是下一请求因前缀改写新增的 cache miss token。之后每次请求省下的是缓存命中输入 token。价格倍率默认 `cacheMissPriceRatio = 50`、`outputPriceRatio = 200`，对应当前 `deepseek-flash` 的 1:50:200 价目比例；其他模型可按价目调整，例如 `deepseek-v4-pro` 为 30:90。两者都要求大于 0 的有限数。工具调用参数 JSON、思考 token 不在这套本地估算内。`maxMissTokens` 继续使用 `oneTimeMissTokens`，`maxPaybackRequests` 使用价格加权的 `paybackRequests`。
 
 ## 5. 记忆栈合并规则
 

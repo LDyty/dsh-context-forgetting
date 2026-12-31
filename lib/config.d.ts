@@ -44,6 +44,16 @@ export interface ResolvedConfig {
      */
     readonly maxMissTokens: number | null;
     /**
+     * Cache-miss input price relative to one cache-hit input token.
+     * 中文：缓存未命中输入价格相对一个缓存命中输入 token 的倍率。
+     */
+    readonly cacheMissPriceRatio: number;
+    /**
+     * Output price relative to one cache-hit input token.
+     * 中文：输出价格相对一个缓存命中输入 token 的倍率。
+     */
+    readonly outputPriceRatio: number;
+    /**
      * Reject a fold whose estimated payback requests exceed this; null disables the guard.
      * 中文：估算回本请求数超过该值时拒绝折叠；null 关闭该保护。
      */
