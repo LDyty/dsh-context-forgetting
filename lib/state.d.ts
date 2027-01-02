@@ -62,6 +62,14 @@ export interface NodeRecord {
     readonly right: string | null;
     readonly tier: number;
     readonly createdAtTurn: number | null;
+    /**
+     * Seq of the last committed message before a mid-turn forced high-pressure
+     * reminder. Present only on that reminder's notice node; its range ends at
+     * this message, before the reminder itself.
+     * 中文：中途强制高压提醒前最后一条已落盘消息的 seq。只存在于该提醒的 notice 节点上；
+     * 提醒范围到这条消息为止，不含提醒本身。
+     */
+    readonly rangeEndSeq?: number;
     readonly tokens: number;
     readonly summaryChars: number;
     /**

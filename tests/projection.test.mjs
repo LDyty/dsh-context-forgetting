@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compressRange, foldSession, longConversation } from './helpers.mjs'
+import { FakeSession, compressRange, foldSession, longConversation } from './helpers.mjs'
 import { contextDecayProjection, createContextDecayProjection } from '../lib/projection.js'
 
 function foldProjection(events, sessionId) {
@@ -49,6 +49,33 @@ test('the projection view matches the replay after appends and a fold', () => {
   assert.equal(block.right, visible[2].left)
   assert.equal(block.tier, 1)
   assert.equal(block.anchorKind, 'S')
+})
+
+test('the projection shows the forced pre-reminder boundary as the foldable end', () => {
+  const session = new FakeSession()
+  session.turnStart()
+  session.user('history question')
+  session.assistant({ text: 'history answer' })
+  session.endTurn()
+  session.turnStart()
+  session.user('current question')
+  session.assistant({ toolCalls: [{ id: 'projection-call', name: 'read' }] })
+  session.toolResult('projection-call', 'tool output')
+  const boundary = foldSession(session).nodes.at(-1)
+  assert.ok(boundary !== undefined && boundary.left !== null)
+  session.user('forced reminder', {
+    kind: 'context-forgetting',
+    plugin: 'context-forgetting',
+    form: 'notice',
+    reason: 'high-pressure',
+    atTokens: 1,
+    ratio: 0.85,
+    rangeEndSeq: boundary.seq,
+  })
+  const state = foldProjection(session.snapshotEvents(), session.id)
+  const view = contextDecayProjection.wire.view(state)
+  assert.equal(view.compressibleEndSeq, boundary.seq)
+  assert.equal(view.compressibleEndPosition, boundary.left)
 })
 
 test('unrelated events keep the state reference; relevant events fork it', () => {

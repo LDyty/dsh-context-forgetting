@@ -17,7 +17,7 @@
  * 集合都是普通数组或 record。
  */
 
-import { carrierStartIndex, compressibleEndIndex } from './blocks.js'
+import { activeForcedBoundaryIndex, carrierStartIndex, compressibleEndIndex } from './blocks.js'
 import { createState, foldEvent, turnFirstAnchorSeqs, turnLastAnchorSeqs, visibleAnchorKindOf } from './state.js'
 import type { DecayState, NodeRecord } from './state.js'
 import type { AnchorKind } from './anchor.js'
@@ -274,7 +274,7 @@ function viewOf(state: DecayState, runtime: PanelRuntime): ContextDecayView {
       anchorKind: visibleAnchorKindOf(node, firstSeqs, lastSeqs),
     }))
   const carrierStart = carrierStartIndex(state)
-  const compressibleEnd = compressibleEndIndex(state)
+  const compressibleEnd = activeForcedBoundaryIndex(state) ?? compressibleEndIndex(state)
   const carrierSeq = carrierStart < state.nodes.length ? state.nodes[carrierStart]?.seq ?? null : null
   let compressibleEndSeq: number | null = null
   let compressibleEndPosition: string | null = null

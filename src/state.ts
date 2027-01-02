@@ -115,6 +115,14 @@ export interface NodeRecord {
   readonly right: string | null
   readonly tier: number
   readonly createdAtTurn: number | null
+  /**
+   * Seq of the last committed message before a mid-turn forced high-pressure
+   * reminder. Present only on that reminder's notice node; its range ends at
+   * this message, before the reminder itself.
+   * 中文：中途强制高压提醒前最后一条已落盘消息的 seq。只存在于该提醒的 notice 节点上；
+   * 提醒范围到这条消息为止，不含提醒本身。
+   */
+  readonly rangeEndSeq?: number
   readonly tokens: number
   readonly summaryChars: number
   /**
@@ -158,6 +166,11 @@ export function turnFirstAnchorSeqs(state: DecayState): Set<number> {
   const first = new Set<number>()
   for (const node of state.nodes) {
     if (!node.appended || node.createdAtTurn === null || node.left === null) continue
+    // A forced reminder is a context notice, not a conversation start; it must
+    // not become the turn's visible F# anchor after earlier content is folded.
+    // 中文：强制提醒是上下文通知，不是对话起点；前面的内容被折叠后，它也不能成为
+    // 本回合的可见 F# 锚点。
+    if (node.rangeEndSeq !== undefined) continue
     if (seen.has(node.createdAtTurn)) continue
     seen.add(node.createdAtTurn)
     if (isSelectableNode(node)) first.add(node.seq)
@@ -182,6 +195,7 @@ export function turnLastAnchorSeqs(state: DecayState): Set<number> {
   const lastByTurn = new Map<number, NodeRecord>()
   for (const node of state.nodes) {
     if (!node.appended || node.createdAtTurn === null) continue
+    if (node.rangeEndSeq !== undefined) continue
     lastByTurn.set(node.createdAtTurn, node)
   }
   const last = new Set<number>()
@@ -642,6 +656,7 @@ function nodeOf(
     .filter(block => block.type === 'text' && typeof block.text === 'string')
     .map(block => block.text as string)
     .join('')
+  const rangeEndSeq = typeof source['rangeEndSeq'] === 'number' ? source['rangeEndSeq'] : undefined
   return {
     seq: event.seq,
     left,
@@ -651,6 +666,7 @@ function nodeOf(
     right,
     tier,
     createdAtTurn: state.openTurn,
+    ...(rangeEndSeq === undefined ? {} : { rangeEndSeq }),
     tokens: estimateMessageTokens(message),
     summaryChars: block ? textLength(message.content) : 0,
     summaryTokens: block ? estimateTextTokens(summaryText) : 0,

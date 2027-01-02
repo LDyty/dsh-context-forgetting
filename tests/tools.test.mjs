@@ -500,6 +500,65 @@ test('compression rejects a call beyond the third tool invocation', async () => 
   assert.equal(session.snapshotEvents().filter(event => event.type === 'compaction/summary').length, 0)
 })
 
+test('a mid-turn forced reminder allows forgetting through its pre-reminder boundary', async () => {
+  const session = new FakeSession()
+  session.turnStart()
+  session.user('earlier turn question')
+  session.assistant({ text: 'earlier turn answer' })
+  session.endTurn()
+  session.turnStart()
+  const currentUser = session.user('current turn question')
+  for (let index = 0; index < 4; index += 1) {
+    session.assistant({ toolCalls: [{ id: `call-mid-${index}`, name: 'read' }] })
+    session.toolResult(`call-mid-${index}`, `mid-turn tool output ${index}`)
+  }
+  const boundarySeq = session.surface.nodes.at(-1)
+  const anchors = anchorsOf(session)
+  const reminder = session.user('forced reminder before forgetting', {
+    kind: 'context-forgetting',
+    plugin: 'context-forgetting',
+    form: 'notice',
+    reason: 'high-pressure',
+    atTokens: 1,
+    ratio: 0.85,
+    rangeEndSeq: boundarySeq,
+  })
+  const result = await harness(session).call('forget', {
+    from: anchors[0],
+    'distilled-memory': 'Forgetting is allowed mid-turn after a forced reminder.',
+  })
+  assert.equal(result.成功, true)
+  const summary = session.snapshotEvents().filter(event => event.type === 'compaction/summary').at(-1)
+  assert.equal(summary.data.shadowedRange.end, boundarySeq)
+  const state = foldSession(session)
+  assert.ok(state.nodes.some(node => node.messageId === currentUser.id) === false)
+  const reminderNode = state.nodes.find(node => node.messageId === reminder.id)
+  assert.ok(reminderNode !== undefined)
+  assert.ok(state.nodes.some(node => node.seq === boundarySeq) === false)
+  assert.equal(turnFirstAnchorSeqs(state).has(reminderNode.seq), false)
+  const block = state.nodes.find(node => node.block)
+  assert.ok(block !== undefined)
+  assert.equal(block.left, anchors[0])
+})
+
+test('start candidates skip a hidden mid-turn anchor after a summary', () => {
+  const session = new FakeSession()
+  session.turnStart()
+  session.user('first question')
+  session.assistant({ text: 'first answer' })
+  const [userSeq, assistantSeq] = session.surface.nodes
+  compressRange(session, userSeq, assistantSeq, 'folded into an S block')
+  session.assistant({ toolCalls: [{ id: 'mid-call', name: 'read' }] })
+  session.toolResult('mid-call', 'mid-turn tool result')
+  const hidden = session.assistant({ text: 'mid-turn assistant text with a hidden handle' })
+  const state = foldSession(session)
+  const hiddenNode = state.nodes.find(node => node.messageId === hidden.id)
+  assert.ok(hiddenNode !== undefined && hiddenNode.left !== null)
+  const starts = allowedCompressionStarts(state, state.nodes.length - 1)
+  assert.equal(starts.summaries.length, 1)
+  assert.equal(starts.afterLast, null)
+})
+
 test('a failed compression at turn start can be retried in the same turn', async () => {
   const session = longConversation(1)
   const anchors = anchorsOf(session)

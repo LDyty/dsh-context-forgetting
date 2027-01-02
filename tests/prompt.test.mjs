@@ -47,6 +47,7 @@ test('guidance uses the memory/forgetting vocabulary and keeps the three-part me
   assert.match(GUIDANCE, /能随时重查的细节只留能找到它的线索/)
   assert.match(GUIDANCE, /每回合的第一次工具或命令调用时，就是你可以主动遗忘的时机；你必须考虑是否立即遗忘、遗忘多少/)
   assert.match(GUIDANCE, /失败后可连续修正重试/)
+  assert.match(GUIDANCE, /若运行时出现范围写到“本提醒前”的强制遗忘提醒，可以在当前回合立即调用 forget/)
   assert.doesNotMatch(GUIDANCE, /摘要|压缩|compress|summary/i)
   assert.doesNotMatch(GUIDANCE, /O#|R#|【摘要锚点】|【首】/)
   assert.doesNotMatch(GUIDANCE, /高保真|自包含|唯一保留|唯一剩下的记录/)

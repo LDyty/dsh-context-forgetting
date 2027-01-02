@@ -150,6 +150,21 @@ test('above 80% effective context the reminder requires one forgetting', () => {
   assert.doesNotMatch(above, /从from锚点到/)
 })
 
+test('a forced mid-turn reminder ends before the reminder itself', () => {
+  const next = formatAnchor('c9d1', 'F')
+  assert.equal(
+    reminderText({
+      tokens: 700_000,
+      window: WINDOW,
+      ratio: 700_000 / WINDOW,
+      summaryAnchors: [],
+      afterLastSummaryAnchor: 'c9d1',
+      beforeReminder: true,
+    }),
+    `有效窗口已大于80%，必须先遗忘一次再继续做事。遗忘从from锚点（from只能选择${next}锚点）到本提醒前的历史。`,
+  )
+})
+
 test('the reminder embeds the ordinary memory-stack start constraint in the forgetting sentence', () => {
   const lead = 'forget工具只能在每回合的第一次工具或命令调用时调用；在调用任何其他工具或命令前，必须先考虑是否立即'
   const next = formatAnchor('c9d1', 'F')

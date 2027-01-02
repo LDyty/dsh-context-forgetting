@@ -15,10 +15,18 @@ import { apply } from '../lib/index.js'
 
 function fakeContext(sessions, measurements) {
   const listeners = new Map()
+  const registeredTools = []
   let projection
   const ctx = {
     get(name) {
-      if (name === 'tools') return { register: () => () => {} }
+      if (name === 'tools') {
+        return {
+          register(definition) {
+            registeredTools.push(definition)
+            return () => {}
+          },
+        }
+      }
       if (name === 'systemPrompt') return { section: () => () => {} }
       if (name === 'tokenMeter') {
         return {
@@ -47,7 +55,7 @@ function fakeContext(sessions, measurements) {
       return () => {}
     },
   }
-  return { ctx, listeners, projection: () => projection }
+  return { ctx, listeners, projection: () => projection, registeredTools }
 }
 
 async function preStep(listeners, session, messages = []) {
@@ -231,6 +239,97 @@ test('the turn-start reminder switches to oldest-memory-only above 15% of the ef
   assert.match(text, /更老旧的记忆必须收成一份更精炼的记忆，依据重要性决定留下哪些细节、记到多详细。/)
   assert.doesNotMatch(text, /from只能选择S#锚点或|from只能选择⟦F#/)
   assert.doesNotMatch(text, /15%|3000|字符上限|×/)
+})
+
+test('a mid-turn pressure crossing injects one forced reminder before pending input', async () => {
+  const session = new FakeSession({ contextWindow: 60_000 })
+  session.turnStart()
+  session.user('earlier turn question')
+  session.assistant({ text: 'earlier turn answer' })
+  session.endTurn()
+  session.turnStart()
+  session.user('current turn question')
+  const measurements = { [session.id]: 3_000 }
+  const { ctx, listeners } = fakeContext([session], measurements)
+  apply(ctx, {})
+
+  const below = await preStep(listeners, session)
+  assert.equal(below.messages, undefined)
+
+  session.assistant({ toolCalls: [{ id: 'call-mid', name: 'read' }] })
+  session.toolResult('call-mid', 'tool output before the reminder')
+  const boundarySeq = session.surface.nodes.at(-1)
+  measurements[session.id] = 50_000
+  const claimed = {
+    id: 'claimed-after-reminder',
+    role: 'user',
+    content: [{ type: 'text', text: 'new input claimed for this step' }],
+    source: { kind: 'user' },
+  }
+  const forced = await preStep(listeners, session, [claimed])
+  assert.equal(forced.messages.length, 2)
+  const notice = forced.messages[0]
+  assert.equal(notice.source.kind, 'context-forgetting')
+  assert.equal(notice.source.reason, 'high-pressure')
+  assert.equal(notice.source.rangeEndSeq, boundarySeq)
+  assert.match(notice.content[0].text, /到本提醒前的历史/)
+  assert.equal(forced.messages[1].id, claimed.id)
+
+  const samePressure = await preStep(listeners, session, [claimed])
+  assert.equal(
+    (samePressure.messages ?? []).filter(message => message.source?.kind === 'context-forgetting').length,
+    0,
+  )
+
+  measurements[session.id] = 30_000
+  const dropped = await preStep(listeners, session)
+  assert.equal(dropped.messages, undefined)
+  measurements[session.id] = 48_000
+  const atThreshold = await preStep(listeners, session)
+  assert.equal(atThreshold.messages, undefined)
+  measurements[session.id] = 50_000
+  const recrossed = await preStep(listeners, session)
+  assert.equal(recrossed.messages.length, 1)
+  assert.equal(recrossed.messages[0].source.reason, 'high-pressure')
+  assert.equal(recrossed.messages[0].source.rangeEndSeq, boundarySeq)
+})
+
+test('a forced reminder produced by pre-step permits the mid-turn forget tool', async () => {
+  const session = new FakeSession({ contextWindow: 60_000 })
+  session.turnStart()
+  session.user('previous turn question')
+  session.assistant({ text: 'previous turn answer' })
+  session.endTurn()
+  session.turnStart()
+  session.user('current turn question')
+  const measurements = { [session.id]: 3_000 }
+  const { ctx, listeners, registeredTools } = fakeContext([session], measurements)
+  apply(ctx, {})
+  assert.equal((await preStep(listeners, session)).messages, undefined)
+
+  for (let index = 0; index < 4; index += 1) {
+    session.assistant({ toolCalls: [{ id: `call-forced-${index}`, name: 'read' }] })
+    session.toolResult(`call-forced-${index}`, `mid-turn output ${index}`)
+  }
+  const boundarySeq = session.surface.nodes.at(-1)
+  measurements[session.id] = 50_000
+  const forced = await preStep(listeners, session)
+  assert.equal(forced.messages.length, 1)
+  const notice = forced.messages[0]
+  assert.equal(notice.source.rangeEndSeq, boundarySeq)
+  session.append('user/message', notice, { surfaceOp: 'append' })
+
+  const tool = registeredTools.find(definition => definition.name === 'forget')
+  assert.ok(tool !== undefined)
+  const from = foldSession(session).nodes.find(node => node.role === 'user' && node.left !== null)?.left
+  assert.ok(from !== undefined)
+  const result = await tool.execute({
+    from,
+    'distilled-memory': 'The forced reminder permitted forgetting through its boundary.',
+  }, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(result.成功, true)
+  const summary = session.snapshotEvents().filter(event => event.type === 'compaction/summary').at(-1)
+  assert.equal(summary.data.shadowedRange.end, boundarySeq)
 })
 
 test('each session view keeps its own pressure after switching sessions', async () => {

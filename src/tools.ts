@@ -24,6 +24,7 @@ import type {
 } from './types.js'
 import type { DecayState, NodeRecord } from './state.js'
 import {
+  activeForcedBoundaryIndex,
   allowedCompressionStarts,
   DecayError,
   carrierStartIndex,
@@ -208,16 +209,17 @@ async function executeForgetInner(
   }
   const state = deps.stateOf(session)
   const window = windowForSession(session, deps.config)
-  const mergeRequired = memoryStackMergeRequired(state, window.effective)
-  const stack = summaryStackStats(state)
-  const starts = allowedCompressionStarts(state)
+  const forcedEnd = activeForcedBoundaryIndex(state)
+  const mergeRequired = memoryStackMergeRequired(state, window.effective, forcedEnd)
+  const stack = summaryStackStats(state, forcedEnd)
+  const starts = allowedCompressionStarts(state, forcedEnd)
   const limit = mergeRequired
     ? { chars: stack.count * MERGED_MEMORY_CHARS_PER_BLOCK, count: stack.count }
     : null
   const request = parseRequest(record, deps.config, limit)
   const allowedStarts = mergeRequired ? oldestMemoryOnlyStarts(starts) : starts
-  const span = resolveSpan(state, request.from, allowedStarts)
-  assertTurnStart(state, retryStateOf(session, state, retries))
+  const span = resolveSpan(state, request.from, allowedStarts, forcedEnd)
+  assertTurnStart(state, retryStateOf(session, state, retries), forcedEnd !== undefined)
   assertAllowedStart(allowedStarts, span.from, mergeRequired)
   const estimate = estimateMiss(state, [span], [request.memory], {
     cacheMiss: deps.config.cacheMissPriceRatio,
@@ -258,9 +260,10 @@ async function executeForgetInner(
 /**
  * Number of tool invocations tolerated at a turn start for `forget`.
  * The model-facing rule still asks for the first invocation; this grace window
- * is an execution fallback, not an advertised rule.
+ * is an execution fallback, not an advertised rule. A mid-turn forced reminder
+ * grants its own permission through `assertTurnStart`.
  * 中文：回合开始时容忍的 forget 工具调用次数。模型可见规则仍只要求第一次调用；
- * 这个窗口是执行兜底，不对外宣传。
+ * 这个窗口是执行兜底，不对外宣传。中途强制提醒通过 `assertTurnStart` 单独授权。
  */
 const TURN_START_TOOL_GRACE = 3
 
@@ -316,22 +319,15 @@ function retryStateOf(
 }
 
 /**
- * Compression is accepted within the first three tool invocations of a turn.
- *
- * The model still sees the first-call wording. Execution tolerates the first
- * three tool calls as a fallback so a missed first opportunity does not lock
- * the turn; a failed compression attempt at turn start can still be retried
- * after that window when the turn contains only those attempts. The current
- * turn itself remains protected by the fold boundary.
- *
- * 中文：每回合前三次工具调用内接受压缩。模型仍看到“第一次”口径；执行上把这三次
- * 作为兜底，错过第一次后本回合仍可遗忘。回合开始处的失败尝试在回合仅包含这些尝试时
- * 仍可继续重试；当前回合本身始终由折叠边界保护。
+ * Compression is accepted within the first three tool invocations of a turn,
+ * or after a mid-turn forced reminder with its pre-reminder boundary.
+ * 中文：每回合前三次工具调用内接受压缩，或在收到带提醒前边界的中途强制提醒后接受压缩。
  */
-function assertTurnStart(state: DecayState, retry?: ForgetRetry): void {
-  if (isTurnStart(state, retry)) return
+function assertTurnStart(state: DecayState, retry: ForgetRetry | undefined, forced: boolean): void {
+  if (forced || isTurnStart(state, retry)) return
   throw new DecayError(
-    'forget：遗忘只在每个新回合开始时进行。当前回合已经产生过工具结果或多次 assistant 输出，请在下一回合开始再遗忘。',
+    'forget：遗忘只在每个新回合开始时进行，或收到范围写到“本提醒前”的强制提醒后进行。'
+    + '当前回合已经产生过工具结果或多次 assistant 输出；请等待下一回合，或等待强制提醒。',
   )
 }
 

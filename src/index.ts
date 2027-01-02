@@ -3,9 +3,10 @@
  *
  * Provides the `modelMessageDecoration` service consumed by the local harness
  * patch, registers the compression tool, contributes the Chinese model-facing
- * guidance to the system prompt, injects at most one minimal pressure reminder
- * per step, and feeds the sidebar panel the same pressure reading the reminder
- * uses (effective window = total capacity - output reservation).
+ * guidance to the system prompt, injects minimal pressure reminders at turn
+ * starts and once when pressure crosses 80% mid-turn, and feeds the sidebar
+ * panel the same pressure reading the reminder uses (effective window = total
+ * capacity - output reservation).
  *
  * Default OFF at the profile level: nothing is inserted unless the profile
  * overlay mounts this plugin. When mounted, the overlay must also disable
@@ -14,8 +15,8 @@
  *
  * 中文：dsh-context-forgetting 插件入口。
  * 提供本地宿主补丁消费的 `modelMessageDecoration` 服务，注册压缩工具，向 system prompt
- * 贡献中文模型可见 guidance，每个 step 最多注入一条极简压力提醒，并把提醒使用的同一份
- * 压力读数提供给侧栏面板（有效窗口 = 总容量 - 输出预留）。
+ * 贡献中文模型可见 guidance，在回合开始时以及回合中途跨过 80% 时注入极简压力提醒，
+ * 并把提醒使用的同一份压力读数提供给侧栏面板（有效窗口 = 总容量 - 输出预留）。
  * 在 profile 层默认关闭：除非 profile overlay 挂载本插件，否则不插入任何东西。挂载时，
  * overlay 还必须停用 `compaction-basic`（以及原地 surface 改写器），避免两个上下文缩减器
  * 同时运行。
@@ -24,11 +25,11 @@
 import { randomUUID } from 'node:crypto'
 import { AuditWriter, auditPath } from './audit.js'
 import type { AuditRecord } from './audit.js'
-import { allowedCompressionStarts, historyEndAnchor, memoryStackMergeRequired } from './blocks.js'
+import { allowedCompressionStarts, historyEndAnchor, lastBalancedBoundaryIndex, memoryStackMergeRequired } from './blocks.js'
 import type { CompressionStarts } from './blocks.js'
 import { resolveConfig } from './config.js'
 import type { ResolvedConfig } from './config.js'
-import { GUIDANCE, reminderText, reminderTier, reminderTierLabel, turnStartReminderDue } from './prompt.js'
+import { GUIDANCE, HIGH_PRESSURE_RATIO, reminderText, reminderTier, reminderTierLabel, turnStartReminderDue } from './prompt.js'
 import type { ReminderTier } from './prompt.js'
 import { createContextDecayProjection } from './projection.js'
 import type { PanelPressure, PanelReminder, PanelRuntime, SessionProjectionsLike } from './projection.js'
@@ -73,6 +74,13 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
    * 中文：每个 session 在本 pre-step hook 中最后观察到的回合。
    */
   const preStepTurns = new Map<string, number | null>()
+  /**
+   * Previous effective-window pressure observed at a pre-step, per session.
+   * Used to inject the mid-turn reminder once when pressure crosses above 80%.
+   * 中文：每个 session 上一次 pre-step 观察到的有效窗口压力。用于压力跨过 80% 时
+   * 在回合中途只注入一次提醒。
+   */
+  const pressureRatios = new Map<string, number>()
   /**
    * Last reminder tier written to the host log, per session.
    * 中文：每个 session 已经写进宿主日志的提醒档位。
@@ -142,10 +150,11 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
    */
   const noticeFor = (
     reading: PressureReading,
-    reason: 'turn-start',
+    reason: 'turn-start' | 'high-pressure',
     starts: CompressionStarts,
     end: ReturnType<typeof historyEndAnchor>,
     mergeRequired: boolean,
+    options: { readonly beforeReminder?: boolean; readonly rangeEndSeq?: number } = {},
   ): MessageLike => ({
     id: randomUUID(),
     role: 'user',
@@ -159,6 +168,7 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
         afterLastSummaryAnchor: starts.afterLast,
         historyEndAnchor: end,
         mergeRequired,
+        beforeReminder: options.beforeReminder === true,
       }),
     }],
     source: {
@@ -168,8 +178,35 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
       reason,
       atTokens: Math.round(reading.tokens),
       ratio: Number(reading.ratio.toFixed(4)),
+      ...(options.rangeEndSeq === undefined ? {} : { rangeEndSeq: options.rangeEndSeq }),
     },
   })
+  /**
+   * Commit reminder bookkeeping after one notice is selected for this step.
+   * 中文：选定本 step 的提醒后，提交提醒记账状态。
+   */
+  const rememberReminder = (
+    session: SessionLike,
+    state: DecayState,
+    runtime: PanelRuntime,
+    reading: PressureReading,
+  ): void => {
+    state.lastReminderTokens = Math.round(reading.tokens)
+    state.lastReminderTurn = state.openTurn
+    state.lastReminderRatio = reading.ratio
+    runtime.reminder = reminderSnapshot(state)
+    // The turn-start reminder fires on every turn at or above 10%; only crossing
+    // a performance tier is worth a line in the host log. A forced reminder uses
+    // the same tier log without extra per-step noise.
+    // 中文：回合开始提醒在 10% 以上每轮都会注入，逐轮记录只是噪音；只有档位变化写一行。
+    // 强制提醒复用同一档位日志，不按每个 step 重复。
+    const tier = reminderTier(reading.tokens)
+    if (reminderTiers.get(session.id) !== tier) {
+      reminderTiers.set(session.id, tier)
+      log(`[${labelOf(session)}] 提醒档位 ${reminderTierLabel(tier)}`
+        + `（${(reading.ratio * 100).toFixed(2)}%，${Math.round(reading.tokens)}/${reading.window}）`)
+    }
+  }
   const refreshRuntime = (session: SessionLike, runtime: PanelRuntime): void => {
     const state = stateOf(session)
     const reading = pressureFor(session, state)
@@ -232,6 +269,7 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
     liveSessions.delete(session.id)
     runtimes.delete(session.id)
     preStepTurns.delete(session.id)
+    pressureRatios.delete(session.id)
     reminderTiers.delete(session.id)
   })
   const registry = new DecorationRegistry(stateOf, resolved.debug ? log : undefined, onRequest)
@@ -333,29 +371,43 @@ export function apply(ctx: PluginContextLike, config: unknown): void {
       const previousTurn = preStepTurns.get(session.id)
       const isNewTurn = turn !== null && previousTurn !== turn
       preStepTurns.set(session.id, turn)
+      const previousRatio = pressureRatios.get(session.id)
+        ?? (turn !== null && state.lastReminderTurn === turn ? state.lastReminderRatio : 0)
+      pressureRatios.set(session.id, reading.ratio)
       if (turnStartReminderDue(isNewTurn, state.lastReminderTurn === turn, reading.ratio)) {
-        const starts = allowedCompressionStarts(state)
         const message = noticeFor(
           reading,
           'turn-start',
-          starts,
+          allowedCompressionStarts(state),
           historyEndAnchor(state),
           memoryStackMergeRequired(state, reading.window),
         )
-        state.lastReminderTokens = Math.round(reading.tokens)
-        state.lastReminderTurn = turn
-        state.lastReminderRatio = reading.ratio
-        runtime.reminder = reminderSnapshot(state)
-        // The reminder fires on every turn at or above 10%; only crossing a
-        // performance tier is worth a line in the host log.
-        // 中文：提醒在 10% 以上每轮都会注入，逐轮记录只是噪音；只有档位变化写一行。
-        const tier = reminderTier(reading.tokens)
-        if (reminderTiers.get(session.id) !== tier) {
-          reminderTiers.set(session.id, tier)
-          log(`[${labelOf(session)}] 提醒档位 ${reminderTierLabel(tier)}`
-            + `（${(reading.ratio * 100).toFixed(2)}%，${Math.round(reading.tokens)}/${reading.window}）`)
-        }
+        rememberReminder(session, state, runtime, reading)
         return { ...decision, messages: [...(decision.messages ?? []), message] }
+      }
+      if (turn !== null
+        && !isNewTurn
+        && previousRatio <= HIGH_PRESSURE_RATIO
+        && reading.ratio > HIGH_PRESSURE_RATIO) {
+        const boundaryIndex = lastBalancedBoundaryIndex(state)
+        if (boundaryIndex !== null) {
+          const message = noticeFor(
+            reading,
+            'high-pressure',
+            allowedCompressionStarts(state, boundaryIndex),
+            null,
+            memoryStackMergeRequired(state, reading.window, boundaryIndex),
+            {
+              beforeReminder: true,
+              rangeEndSeq: state.nodes[boundaryIndex]!.seq,
+            },
+          )
+          rememberReminder(session, state, runtime, reading)
+          // The forced notice must sit immediately before this step's claimed
+          // messages so its range can end at the last committed message.
+          // 中文：强制提醒排在本 step 新领取的消息之前，使范围终点停在最后一条已落盘消息。
+          return { ...decision, messages: [message, ...(decision.messages ?? [])] }
+        }
       }
       runtime.reminder = reminderSnapshot(state)
       return decision

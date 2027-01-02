@@ -5,10 +5,10 @@
  * handles are recycled, so a later message may carry a handle that appeared
  * earlier. A compression range is resolved in surface order:
  *  - `from` must be the left handle of a visible node;
- *  - the end is fixed to the last compressible node before the protected
- *    current turn.
+ *  - the default end is the last compressible node before the protected current
+ *    turn; a mid-turn forced reminder may instead end at its pre-reminder boundary.
  * The guards enforce the invariants the provider and the design require:
- *  - the current turn is a carrier and is never folded;
+ *  - an unforced fold keeps the current turn; a forced fold ends before its reminder;
  *  - a `from` edge that would split an assistant tool call from its results is
  *    rejected (all results of one assistant tool-call message stay together).
  *
@@ -16,9 +16,10 @@
  * 锚点是句柄，不是 surface 下标：被压缩区间内部的句柄会回收，所以较新的消息可能携带
  * 以前出现过的句柄。压缩范围按 surface 顺序解析：
  *  - `from` 必须是某个可见节点的左句柄；
- *  - 终点固定为受保护当前回合之前的最后一个可压缩节点。
+ *  - 普通终点固定为受保护当前回合之前的最后一个可压缩节点；中途强制提醒可以把终点
+ *    改到提醒之前的边界消息。
  * 这里的保护执行 provider 和设计要求的不变量：
- *  - 当前回合是 carrier，绝不被折叠；
+ *  - 未受强制提醒影响的折叠保留当前回合；强制折叠在提醒之前结束；
  *  - 会把 assistant tool call 和它的结果切开的 `from` 会被拒绝（同一条 assistant
  *    tool-call 消息的所有结果必须留在同一段）。
  */
@@ -99,6 +100,22 @@ export declare function historyEndAnchor(state: DecayState): HistoryEndAnchor | 
  */
 export declare function compressibleEndIndex(state: DecayState): number;
 /**
+ * Index of the last committed surface node before this step that ends at a
+ * balanced tool-call cut. A forced reminder may fold history through this node,
+ * even when it lies inside the current turn; the reminder itself follows it.
+ * 中文：本 step 之前最后一个位于平衡 tool-call 切点的已落盘 surface 节点。强制提醒可以
+ * 折叠到这条消息；即使它在当前回合内，提醒本身也排在它后面。
+ */
+export declare function lastBalancedBoundaryIndex(state: DecayState): number | null;
+/**
+ * End index of the active mid-turn forced reminder in the current turn. The
+ * boundary must still exist and still precede the reminder; a stale notice
+ * whose boundary was already folded grants no mid-turn permission.
+ * 中文：当前回合中途强制提醒的终点下标。边界必须仍然存在且位于提醒之前；边界已被折叠的
+ * 旧提醒不再授予中途遗忘权限。
+ */
+export declare function activeForcedBoundaryIndex(state: DecayState): number | undefined;
+/**
  * Snapshot of the live distilled-memory stack before the protected turn.
  * 中文：受保护当前回合之前存活精炼记忆栈的快照。
  */
@@ -113,16 +130,18 @@ export interface SummaryStackStats {
     readonly firstAnchor: string | null;
 }
 /**
- * Compute the live memory-stack statistics. All summary blocks before the
- * protected current turn are included, whether or not their cut is selectable.
- * 中文：计算存活精炼记忆栈统计；受保护当前回合之前的摘要块都计入，不论其切点是否可选。
+ * Compute the live memory-stack statistics. All summary blocks up to `endIndex`
+ * (the protected turn boundary by default) are included, whether or not their
+ * cut is selectable.
+ * 中文：计算存活精炼记忆栈统计；`endIndex` 之前的摘要块都计入（默认到受保护当前回合
+ * 之前），不论其切点是否可选。
  */
-export declare function summaryStackStats(state: DecayState): SummaryStackStats;
+export declare function summaryStackStats(state: DecayState, endIndex?: number): SummaryStackStats;
 /**
  * Whether the memory stack exceeds 15% of the effective window (strictly).
  * 中文：精炼记忆栈是否严格超过有效窗口的 15%。
  */
-export declare function memoryStackMergeRequired(state: DecayState, effectiveWindow: number): boolean;
+export declare function memoryStackMergeRequired(state: DecayState, effectiveWindow: number, endIndex?: number): boolean;
 /**
  * Whether an assistant tool call/result pairing cut is balanced before every node and after the tail.
  * 中文：每个节点之前和整个 tail 之后，assistant tool call/result 配对切点是否平衡。
@@ -131,12 +150,15 @@ export declare function balancedCuts(state: DecayState): boolean[];
 /**
  * Anchors a compression may start from under the summary-stack rule.
  *
- * `summaries` lists the left anchors of every live summary block before the
- * protected turn. `afterLast` is the first selectable, balanced-cut node after
- * the last summary, or after the start of history when no summary exists.
+ * `summaries` lists the left anchors of every live summary block up to the
+ * fold end. `afterLast` is the first selectable, balanced-cut node after the
+ * last summary that displays an `F#` anchor, or after the start of history when
+ * no summary exists. Hidden handles are never offered because the model cannot
+ * see them.
  * 中文：摘要堆栈规则下允许的压缩起点。
- * `summaries` 列出受保护当前回合之前每个存活摘要块的左锚点；`afterLast` 是最后一个
- * 摘要之后（没有摘要时从历史开头开始）第一个可作起点、且前切点平衡的节点。
+ * `summaries` 列出折叠终点之前每个存活摘要块的左锚点；`afterLast` 是最后一个摘要之后
+ * （没有摘要时从历史开头开始）第一个显示 F# 锚点、可作起点且前切点平衡的节点。隐藏
+ * 句柄不作为起点，因为模型看不到它。
  */
 export interface CompressionStarts {
     readonly summaries: readonly string[];
@@ -146,7 +168,7 @@ export interface CompressionStarts {
  * Compute the allowed `from` anchors for one replay state.
  * 中文：为一个重放状态计算允许的 `from` 锚点。
  */
-export declare function allowedCompressionStarts(state: DecayState): CompressionStarts;
+export declare function allowedCompressionStarts(state: DecayState, endIndex?: number): CompressionStarts;
 /**
  * Restrict allowed starts to the oldest live memory anchor for a forced merge.
  * 中文：强制合并时，将允许起点限制为最早存活的精炼记忆锚点。
@@ -154,7 +176,9 @@ export declare function allowedCompressionStarts(state: DecayState): Compression
 export declare function oldestMemoryOnlyStarts(starts: CompressionStarts): CompressionStarts;
 /**
  * Resolve one compression start against the current replay state. The end is
- * always the last compressible node before the protected current turn.
- * 中文：针对当前重放状态解析一个压缩起点；终点始终是受保护当前回合之前的最后一个可压缩节点。
+ * the protected turn boundary by default; a forced mid-turn reminder passes its
+ * own pre-reminder boundary instead.
+ * 中文：针对当前重放状态解析一个压缩起点；默认终点是受保护当前回合之前的最后一个
+ * 可压缩节点，中途强制提醒会传入自己的提醒前边界。
  */
-export declare function resolveSpan(state: DecayState, requestedFrom: string, allowedStarts?: CompressionStarts): ResolvedSpan;
+export declare function resolveSpan(state: DecayState, requestedFrom: string, allowedStarts?: CompressionStarts, endIndex?: number): ResolvedSpan;
