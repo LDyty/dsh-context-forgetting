@@ -111,24 +111,24 @@ dsh plugin --profile web-forgetting add ./dsh-context-forgetting-0.1.0.tgz
 
 包声明了 `dsh.bundle.patch`，所以 `dsh plugin` 会记录该 bundle 并应用 `cordis.patch.yml`：
 
-- 关闭官方自动压缩（`compaction-basic.auto: false`）；
+- 启用官方自动压缩与溢出恢复（`compaction-basic.auto: true`），作为兜底；
 - 保留手动 `/compact` 命令（`command-compact`）；
 - 在存在对应行时关闭 `tool-result-pruner`、`image-offload`；
 - 插入 `context-forgetting`。
 
-`/compact` 是手动宿主兜底：它写官方 `compact-checkpoint`；插件的 replay 会把该 checkpoint
-作为 S# 精炼记忆块接入锚点栈，后续 `forget` 可以继续合并它。只在会话已经大到无法正常
-请求时使用。
+官方自动压缩、溢出恢复和手动 `/compact` 都写官方 `compact-checkpoint`；插件的 replay
+会把该 checkpoint 作为 S# 精炼记忆块接入锚点栈，后续 `forget` 可以继续合并它。
+官方自动压缩是模型未及时遗忘或单回合增长过快时的兜底，常规路径仍是 80% 提醒与 `forget`。
 
 如果 profile 没有其中某个可选行，安装前从 `cordis.patch.yml` 删除对应块；patch 指向不存在的 row 可能在组合阶段失败。
 
 ### 带 preset 的 profile
 
-bundle patch 只作用于 host 层行。内置 preset 会保留自己的 realm-local
-`compaction-basic`（自动压缩开启）和 `tool-result-pruner`；使用该 preset 的 profile
-仍可能与上下文遗忘同时改写上下文。请移除该 preset 的 `compaction` 组，或把其中的
-`compaction-basic` 设为 `config: { auto: false }` 并关闭 `tool-result-pruner`。
-插件无法从 bundle patch 修改 preset 内部的行。
+bundle patch 只作用于 host 层行。preset 内部的 `compaction-basic` 由 preset 自己控制，
+它写出的 `compact-checkpoint` 同样按 S# 重放；preset 没有自己的官方自动压缩时，使用
+host 层兜底。内置 preset 已经自带一份官方压缩时，不要再为该 preset 叠加多份
+`compaction-basic`；`tool-result-pruner` 保持关闭。插件无法从 bundle patch 修改 preset
+内部的行。
 
 ## 6. 启动并验证
 
@@ -170,11 +170,11 @@ pnpm -C /path/to/deepseek-harness build
 |---|---|
 | `git apply --check` 失败 | DSH 版本不对、checkout 有本地改动，或补丁是 CRLF 行尾；先运行 `npm run check:patch`，仍失败再在干净 checkout 上 rebase 补丁。 |
 | `git apply --check` 每个 hunk 都失败 | 补丁文件是 CRLF 行尾；使用 LF 副本并运行 `npm run check:patch`。 |
-| preset 里仍在自动压缩 | 该 preset 自带 `compaction-basic`；移除或关闭 preset 的 compaction 组。 |
+| preset 的官方自动压缩提前触发 | 这是 preset 自带的兜底；若想只保留 host 层兜底，从该 preset 移除或禁用 `compaction-basic`。官方 checkpoint 已兼容。 |
 | 消息没有锚点 | 补丁未应用或宿主未重建；复查第 2、3 步。 |
 | `modelMessageDecoration` 不可用 | 缺少接缝；应用补丁。 |
 | 插件加载了但没效果 | `enabled` 为 false，或 profile patch 没有插入行。 |
-| 官方自动压缩仍在运行 | `compaction-basic.auto` 不是 `false`；修正 bundle patch。 |
+| 官方自动压缩兜底没有生效 | host 层和 preset 内的 `compaction-basic` 都被禁用，或 `auto` 为 false；检查 profile 与 bundle patch。 |
 | `/compact` 不可用 | `command-compact` 被禁用或 profile 缺该行。 |
 | 客户端面板缺失 | profile 缺少客户端 UI 包，或 `lib/client.js` 不存在。 |
 | 侧栏没有「上下文遗忘」，工具也不可用 | 当前实例没有挂载插件：profile/home 不对、缺少 `--patch` overlay，或 profile patch 没有插入行。重启安装了插件的实例；另一个日常实例不会继承插件。 |
