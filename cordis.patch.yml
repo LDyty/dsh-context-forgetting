@@ -1,13 +1,12 @@
 # Bundle patch for dsh-context-forgetting.
 # 中文：dsh-context-forgetting 的组合包 patch。
-# 中文：把官方自动压缩与溢出恢复保留为兜底，并保留手动 `/compact`；原位改写器仍关闭。
+# 中文：关闭官方自动压缩，但保留手动 `/compact`；原位改写器仍关闭。
 #
 # Installed by `dsh plugin --profile <name> add dsh-context-forgetting`.
 # 中文：由 `dsh plugin --profile <name> add dsh-context-forgetting` 安装。
-# The official automatic compaction and overflow recovery stay enabled as a
-# fallback; the human `/compact` command stays mounted too. Model-driven
-# forgetting remains the primary path.
-# 中文：官方自动压缩与溢出恢复保留为兜底；人工 `/compact` 命令同时保留。模型主动遗忘仍是主路径。
+# The automatic compaction policy is disabled; the official backend and its
+# human `/compact` command stay mounted as a manual fallback.
+# 中文：自动压缩策略被关闭；官方后端及其人工 `/compact` 命令保留挂载，作为手动兜底。
 # The in-place reducers rewrite surface nodes; keep them disabled so replay
 # positions and tool-call pairs stay stable.
 # 中文：原位缩减器会改写 surface 节点；保持关闭，避免重放位置和 tool-call 配对失稳。
@@ -16,16 +15,15 @@
 # 中文：如果你的 profile 不包含其中某个插件，删除对应块。
 #
 # Profiles with presets: this layer only reaches host-plane rows. A preset's
-# realm-local compaction-basic / tool-result-pruner is independent of this row;
-# official compact-checkpoints from either level replay as S# memory blocks.
+# realm-local compaction-basic / tool-result-pruner still runs unless the
+# profile removes or disables that preset's compaction group.
 # 中文：带 preset 的 profile：本层只作用于 host 层行；preset 内部的
-# compaction-basic / tool-result-pruner 独立于本行；两层写出的官方
-# compact-checkpoint 都会按 S# 精炼记忆块重放。
+# compaction-basic / tool-result-pruner 仍会运行，除非在 profile 里移除/关闭该组。
 - id: compaction-basic
   name: '@deepseek-ai/dsh-compaction-basic'
   disabled: false
   config:
-    auto: true
+    auto: false
 - id: command-compact
   name: '@deepseek-ai/dsh-command-compact'
   disabled: false
